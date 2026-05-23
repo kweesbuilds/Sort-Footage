@@ -136,7 +136,7 @@ GoPro footage sometimes lacks embedded timestamps. The skill warns you and falls
 
 ## License
 
-MIT — see LICENSE.md
+Custom License — free to use and modify, redistribution for sale requires permission. See LICENSE.md for full terms.
 
 ## Author
 
