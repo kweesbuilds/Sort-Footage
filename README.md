@@ -4,7 +4,6 @@
 
 Point it at a drive, tell it the trip name, and it scans for your footage, analyses every clip using a local AI vision model, and organises everything into a clean labelled folder structure — before touching a single file.
 
-Part of the [EasyEdits](https://github.com/kweesbuilds/easyedits) skill suite for Claude Code.
 
 ---
 
@@ -140,4 +139,4 @@ Custom License — free to use and modify, redistribution for sale requires perm
 
 ## Author
 
-[kweesbuilds](https://github.com/kweesbuilds/easyedits)
+[kweesbuilds](https://github.com/kweesbuilds/sort-footage)
