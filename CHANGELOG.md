@@ -6,6 +6,19 @@ Format: [Semantic Versioning](https://semver.org) — `MAJOR.MINOR.PATCH`
 
 ---
 
+## [1.1.0] — 2026-05-24
+
+### Transcript enhancement
+
+- New `--transcribe` flag: after the LLaVA vision pass, clips that share the same scene label are transcribed with faster-whisper (medium/cpu/int8 — same model as EasyEdits)
+- 1-2 speech keywords extracted and appended to scene slug in both folder name and filename (e.g. `temple-visit-incense-prayer`)
+- Clips with no detectable speech fall back to vision-only label silently
+- Skill now asks the user upfront (Step 3.5) whether to enable transcript enhancement before analysis begins
+- `transcript_keywords` field added to plan JSON output per clip
+- faster-whisper dependency documented as optional in README and requirements table
+
+---
+
 ## [1.0.0] — 2025
 
 ### Initial release

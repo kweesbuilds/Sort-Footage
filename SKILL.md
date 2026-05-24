@@ -33,7 +33,7 @@ Ask the user two things:
 Run the scanner:
 
 ```bash
-python scripts/sortfootage.py --scan --drive "<drive_letter>"
+python "%USERPROFILE%\.claude\skills\sortfootage\scripts\sortfootage.py" --scan --drive "<drive_letter>"
 ```
 
 This searches the drive for any folder containing video files and returns a
@@ -65,12 +65,32 @@ Ask:
 
 ---
 
+## Step 3.5 — Ask about transcript enhancement
+
+Before running analysis, ask:
+
+> "Would you also like me to read the audio transcript of any clips that look
+> visually similar? This helps tell them apart and gives more specific names.
+> It takes a bit longer — worth it if you have lots of clips from the same
+> location. (yes / no)"
+
+If yes, add `--transcribe` to the Step 4 command.
+If no, proceed without it (existing behaviour).
+
+---
+
 ## Step 4 — Analyse clips and propose structure
 
-Run the analyser on the chosen folder:
+Run the analyser on the chosen folder (include `--transcribe` only if user opted in at Step 3.5):
 
 ```bash
-python scripts/sortfootage.py --analyse --folder "<folder_path>" --trip "<trip_name>"
+python "%USERPROFILE%\.claude\skills\sortfootage\scripts\sortfootage.py" --analyse --folder "<folder_path>" --trip "<trip_name>"
+```
+
+With transcript enhancement:
+
+```bash
+python "%USERPROFILE%\.claude\skills\sortfootage\scripts\sortfootage.py" --analyse --folder "<folder_path>" --trip "<trip_name>" --transcribe
 ```
 
 This will:
@@ -78,6 +98,10 @@ This will:
 - Extract 2 frames per clip with FFmpeg
 - Send frames to LLaVA via Ollama for scene description
 - Propose a folder name and filename for each clip
+- If `--transcribe` was used: after all clips are labelled, any clips that share
+  the same scene label are transcribed with faster-whisper; 1-2 keywords from
+  the speech are appended to the folder name and filename to tell them apart.
+  Clips with no detectable speech keep the vision-only label.
 
 Display the proposed structure as a tree:
 
@@ -141,7 +165,7 @@ Type "go" to execute, or keep adjusting.
 When the user says go:
 
 ```bash
-python scripts/sortfootage.py --execute --plan "<plan_json_path>"
+python "%USERPROFILE%\.claude\skills\sortfootage\scripts\sortfootage.py" --execute --plan "<plan_json_path>"
 ```
 
 Tell the user where their organised footage landed and how many files were copied.
@@ -155,3 +179,5 @@ Tell the user where their organised footage landed and how many files were copie
 - **No video files found on drive:** Ask user to double check the drive letter.
 - **Timestamps unreliable (file-mtime fallback):** Warn the user at Step 4 — flag which clips this affects and suggest double checking the order.
 - **Large folder (50+ clips):** Warn the user that analysis will take several minutes and suggest running with `--skip-vision` for date-only sorting if they want it faster.
+- **faster-whisper not installed:** Tell user to run `pip install faster-whisper`, then retry.
+- **No speech detected (silence/music clips):** Script falls back silently to the vision label — no keyword is appended.

@@ -13,18 +13,20 @@ Point it at a drive, tell it the trip name, and it scans for your footage, analy
 - Shows you every folder it found with clip count and size
 - Extracts 2 frames per clip using FFmpeg
 - Sends frames to LLaVA (local AI vision model) to understand what's in each clip
+- Optionally transcribes clips that look visually similar using faster-whisper, appending 1-2 speech keywords to tell them apart
 - Proposes a full folder tree with descriptive names and renamed files
 - Lets you adjust anything in plain English before committing
 - Copies (never moves or deletes) files into the organised structure
 
-**Example output for a Bali trip:**
+**Example output for a Bali trip (with transcript enhancement):**
 
 ```
 bali-june-2025/
 ├── 2025-06-14/
-│   ├── temple-visit/
-│   │   ├── 20250614_083012_temple-visit_2m34s.mp4
-│   │   └── 20250614_091500_temple-visit_45s.mp4
+│   ├── temple-visit-incense-prayer/
+│   │   └── 20250614_083012_temple-visit-incense-prayer_2m34s.mp4
+│   ├── temple-visit-market-stalls/
+│   │   └── 20250614_091500_temple-visit-market-stalls_45s.mp4
 │   └── street-food/
 │       └── 20250614_123041_street-food_1m12s.mp4
 └── 2025-06-15/
@@ -33,6 +35,8 @@ bali-june-2025/
     └── hotel-lobby/
         └── 20250615_090011_hotel-lobby_22s.mp4
 ```
+
+The two temple clips had the same visual label — transcript keywords differentiated them. The beach-sunset and street-food clips had no duplicates, so they stay as vision-only names.
 
 ---
 
@@ -45,6 +49,7 @@ bali-june-2025/
 | Ollama | `winget install Ollama.Ollama` |
 | LLaVA model | `ollama pull llava` (~4GB, one time) |
 | Claude Code | [code.claude.com](https://code.claude.com) |
+| faster-whisper *(optional)* | `pip install faster-whisper` — only needed for transcript enhancement |
 
 ---
 
@@ -96,6 +101,21 @@ change the date format to day-1, day-2 instead of actual dates
 
 ---
 
+## Transcript enhancement (smarter names for similar clips)
+
+Before analysis starts, the skill will ask if you want transcript enhancement. Say yes if you have lots of clips from the same location that might look alike.
+
+When enabled, any clips that get the same visual scene label are automatically transcribed using faster-whisper. 1-2 keywords from what's being said are appended to the folder and filename:
+
+```
+temple-visit-incense-prayer/
+temple-visit-market-stalls/
+```
+
+Clips with no speech (ambient sound, music, silence) keep the vision-only label — nothing breaks.
+
+---
+
 ## Skip vision (faster, free)
 
 If you have a large folder and just want date-based sorting without AI scene analysis, tell Claude:
@@ -124,6 +144,9 @@ Run `ollama serve` in a terminal, then retry.
 
 **"LLaVA model not found"**
 Run `ollama pull llava` — takes ~10 minutes to download 4GB.
+
+**"faster-whisper not installed"**
+Run `pip install faster-whisper` — only needed if you opted in to transcript enhancement.
 
 **"No video files found"**
 Check the drive letter. Make sure your clips are MP4, MOV, AVI, MKV, MTS, M4V.

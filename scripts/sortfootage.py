@@ -11,6 +11,7 @@ Handles:
 Usage:
   python sortfootage.py --scan --drive "C"
   python sortfootage.py --analyse --folder "C:\\Videos\\Bali_raw" --trip "Bali June 2025"
+  python sortfootage.py --analyse --folder "C:\\Videos\\Bali_raw" --trip "Bali June 2025" --transcribe
   python sortfootage.py --execute --plan "C:\\Videos\\sortfootage_plan.json"
 """
 
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -45,6 +47,20 @@ Respond with ONLY a JSON object — no markdown, no explanation, nothing else.
 
 Be specific. 'beach' is worse than 'beach-sunset'. 'walking' is worse than 'old-town-walk'.
 If you cannot tell, use 'unknown-scene'."""
+
+TRANSCRIPT_STOP_WORDS = {
+    "the", "and", "for", "that", "this", "with", "have", "from", "are", "was",
+    "were", "been", "being", "into", "through", "during", "before", "after",
+    "above", "below", "between", "out", "off", "over", "under", "again",
+    "further", "then", "once", "here", "there", "when", "where", "why", "how",
+    "all", "both", "each", "few", "more", "most", "other", "some", "such",
+    "not", "only", "same", "than", "too", "very", "can", "will", "just",
+    "but", "now", "its", "like", "also", "your", "our", "you", "they", "them",
+    "their", "what", "which", "who", "about", "get", "got", "going", "come",
+    "back", "look", "see", "know", "think", "make", "take", "right", "really",
+    "actually", "okay", "yeah", "yes", "hey", "oh", "um", "uh", "gonna",
+    "wanna", "gotta", "something", "everything", "nothing", "anything",
+}
 
 # Folders to skip when scanning a drive
 SKIP_FOLDERS = {
@@ -71,6 +87,44 @@ def check_ollama() -> bool:
             return True
     except Exception:
         return False
+
+
+def check_faster_whisper() -> bool:
+    try:
+        from faster_whisper import WhisperModel  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def extract_audio(video_path: Path, out_wav: Path):
+    """Extract mono 16kHz WAV — format Whisper expects."""
+    cmd = [
+        "ffmpeg", "-y", "-i", str(video_path),
+        "-ac", "1", "-ar", "16000",
+        "-vn", str(out_wav)
+    ]
+    subprocess.run(cmd, capture_output=True)
+
+
+def transcribe_audio(wav_path: Path) -> str:
+    """Run faster-whisper on a WAV, return full transcript as a single string."""
+    from faster_whisper import WhisperModel
+    model = WhisperModel("medium", device="cpu", compute_type="int8")
+    segments, _ = model.transcribe(str(wav_path))
+    return " ".join(seg.text.strip() for seg in segments)
+
+
+def extract_keywords(text: str, n: int = 2) -> list[str]:
+    """Return top n meaningful keywords from transcript text."""
+    if not text.strip():
+        return []
+    words = re.findall(r"[a-z]+", text.lower())
+    filtered = [w for w in words if len(w) >= 4 and w not in TRANSCRIPT_STOP_WORDS]
+    if not filtered:
+        return []
+    top = Counter(filtered).most_common(n)
+    return [sanitise(w) for w, _ in top if w]
 
 
 def get_video_metadata(path: Path) -> dict:
@@ -259,7 +313,7 @@ def mode_scan(drive: str):
 
 # ── Analyse mode ──────────────────────────────────────────────────────────────
 
-def mode_analyse(folder: Path, trip: str, skip_vision: bool = False):
+def mode_analyse(folder: Path, trip: str, skip_vision: bool = False, transcribe: bool = False):
     """Analyse clips in folder, propose organised structure."""
     if not check_ffmpeg():
         print(json.dumps({"error": "FFmpeg not found. Run: winget install ffmpeg"}))
@@ -267,6 +321,10 @@ def mode_analyse(folder: Path, trip: str, skip_vision: bool = False):
 
     if not skip_vision and not check_ollama():
         print(json.dumps({"error": "Ollama not running. Open a terminal and run: ollama serve"}))
+        sys.exit(1)
+
+    if transcribe and not check_faster_whisper():
+        print(json.dumps({"error": "faster-whisper not installed. Run: pip install faster-whisper"}))
         sys.exit(1)
 
     files = sorted([
@@ -279,9 +337,10 @@ def mode_analyse(folder: Path, trip: str, skip_vision: bool = False):
         sys.exit(1)
 
     trip_slug = sanitise(trip)
-    plan = []
     warned_mtime = False
 
+    # ── Phase 1: metadata + vision for every clip ──────────────────────────────
+    raw_clips = []
     for i, vid in enumerate(files, 1):
         print(f"Analysing [{i}/{len(files)}] {vid.name}...", file=sys.stderr)
 
@@ -291,21 +350,54 @@ def mode_analyse(folder: Path, trip: str, skip_vision: bool = False):
             print("WARNING: Some clips lack embedded timestamps. Using file-modified time as fallback.", file=sys.stderr)
             warned_mtime = True
 
-        # Vision analysis
         if not skip_vision:
             frames = extract_frames(vid, n_frames=2)
             vision = ask_llava(frames)
         else:
             vision = {"scene": "clip", "description": "vision skipped", "time_of_day": "unknown"}
 
-        scene_slug = sanitise(vision.get("scene", "clip"))
-        description = vision.get("description", "")
+        raw_clips.append({
+            "vid": vid,
+            "meta": meta,
+            "vision": vision,
+            "scene_slug": sanitise(vision.get("scene", "clip")),
+            "transcript_keywords": [],
+        })
+
+    # ── Phase 2: transcribe clips that share a scene label ─────────────────────
+    if transcribe:
+        slug_counts = Counter(c["scene_slug"] for c in raw_clips)
+        similar_slugs = {slug for slug, count in slug_counts.items() if count > 1}
+
+        for j, clip in enumerate(raw_clips):
+            if clip["scene_slug"] not in similar_slugs:
+                continue
+
+            vid = clip["vid"]
+            print(f"Transcribing [{j + 1}/{len(raw_clips)}] {vid.name} (similar scene)...", file=sys.stderr)
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                wav_path = Path(tmpdir) / "audio.wav"
+                extract_audio(vid, wav_path)
+                if wav_path.exists() and wav_path.stat().st_size > 0:
+                    text = transcribe_audio(wav_path)
+                    keywords = extract_keywords(text)
+                    clip["transcript_keywords"] = keywords
+                    if keywords:
+                        clip["scene_slug"] = clip["scene_slug"] + "-" + "-".join(keywords)
+
+    # ── Phase 3: build final plan ───────────────────────────────────────────────
+    plan = []
+    for clip in raw_clips:
+        vid = clip["vid"]
+        meta = clip["meta"]
+        scene_slug = clip["scene_slug"]
+        description = clip["vision"].get("description", "")
         date_str = meta.get("date_str", "unknown-date")
         time_str = meta.get("time_str", "00000000_000000")
         duration_label = meta.get("duration_label", "0s")
         ext = vid.suffix.lower()
 
-        # Build destination path
         new_filename = f"{time_str}_{scene_slug}_{duration_label}{ext}"
         dest_rel = Path(trip_slug) / date_str / scene_slug / new_filename
 
@@ -320,7 +412,8 @@ def mode_analyse(folder: Path, trip: str, skip_vision: bool = False):
             "description": description,
             "duration_label": duration_label,
             "date_source": meta.get("date_source", "unknown"),
-            "size_label": meta.get("size_label", "")
+            "size_label": meta.get("size_label", ""),
+            "transcript_keywords": clip["transcript_keywords"],
         })
 
     print(json.dumps({
@@ -390,6 +483,7 @@ def main():
     parser.add_argument("--trip",         default="My Trip")
     parser.add_argument("--plan",         default="")
     parser.add_argument("--skip-vision",  action="store_true")
+    parser.add_argument("--transcribe",   action="store_true")
     args = parser.parse_args()
 
     if args.scan:
@@ -400,7 +494,7 @@ def main():
         if not folder.exists():
             print(json.dumps({"error": f"Folder not found: {folder}"}))
             sys.exit(1)
-        mode_analyse(folder, args.trip, skip_vision=args.skip_vision)
+        mode_analyse(folder, args.trip, skip_vision=args.skip_vision, transcribe=args.transcribe)
 
     elif args.execute:
         plan_path = Path(args.plan)
